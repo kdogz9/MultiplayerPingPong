@@ -11,3 +11,7 @@ The game uses PeerJS, a WebRTC library, to connect two browsers directly. The ho
 5. Both screens should show the same ball and score.
 
 If it will not connect, try a phone hotspot.
+
+## Contribution
+
+For this game I helped troubleshoot the multiplayer on both unreal and web
