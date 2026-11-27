@@ -275,12 +275,13 @@
                             </div>
                             <div class="flex items-center gap-2">
                                 <div id="p2p-host-code" class="flex-1 py-2 px-3 rounded-xl bg-pink-50 border-2 border-pink-300 font-display text-xl sm:text-2xl font-bold tracking-[0.22em] text-center text-pink-600 select-all">
-                                    PINK
+                                    ----
                                 </div>
-                                <button id="btn-p2p-reroll" title="New Code" class="btn-pop btn-soft px-3 py-2 text-xs font-bold">
-                                    🎲
+                                <button id="btn-p2p-reroll" type="button" title="Generate New Code" class="btn-pop btn-soft px-3.5 py-2 text-xs sm:text-sm font-bold flex items-center gap-1">
+                                    <span>🎲</span>
+                                    <span class="hidden sm:inline">New</span>
                                 </button>
-                                <button id="btn-p2p-host" class="btn-pop btn-pink px-5 py-2.5 text-xs sm:text-sm font-bold">
+                                <button id="btn-p2p-host" type="button" class="btn-pop btn-pink px-5 py-2.5 text-xs sm:text-sm font-bold">
                                     Host 💖
                                 </button>
                             </div>
@@ -296,7 +297,7 @@
                             <div class="flex items-center gap-2">
                                 <input id="p2p-join-input" type="text" maxlength="6" placeholder="CODE"
                                     class="w-28 sm:w-32 py-2 px-3 rounded-xl bg-purple-50 border-2 border-purple-300 font-display text-xl font-bold tracking-[0.2em] text-center text-purple-700 uppercase focus:outline-none focus:border-purple-500" />
-                                <button id="btn-p2p-join" class="btn-pop btn-lavender flex-1 py-2.5 text-xs sm:text-sm font-bold">
+                                <button id="btn-p2p-join" type="button" class="btn-pop btn-lavender flex-1 py-2.5 text-xs sm:text-sm font-bold">
                                     Join ✨
                                 </button>
                             </div>
@@ -455,12 +456,67 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
     <!-- ========================================== -->
     <!-- GAME ENGINE & TWO-DEVICE NETWORKING SCRIPT -->
     <!-- ========================================== -->
-    <script type="module">
+    <script>
         // ==========================================
         // 1. GIRLY POP SYNTH SOUND ENGINE (WEB AUDIO)
         // ==========================================
         class PopSoundFX {
-// ... existing code ... -->
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+            }
+            init() {
+                if (!this.ctx) {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    if (AudioCtx) this.ctx = new AudioCtx();
+                }
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+            playTone(freq, type = 'sine', duration = 0.12, gainVal = 0.14) {
+                if (!this.enabled) return;
+                this.init();
+                if (!this.ctx) return;
+                try {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    gain.gain.setValueAtTime(gainVal, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch (e) {}
+            }
+            playHit(combo = 0) {
+                this.playTone(520 + Math.min(combo * 28, 380), 'triangle', 0.11, 0.16);
+            }
+            playWall() {
+                this.playTone(340, 'sine', 0.08, 0.1);
+            }
+            playScore() {
+                this.playTone(587.33, 'sine', 0.14, 0.15);
+                setTimeout(() => this.playTone(880, 'triangle', 0.22, 0.16), 90);
+            }
+            playWin() {
+                [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+                    setTimeout(() => this.playTone(f, 'triangle', 0.25, 0.18), idx * 110);
+                });
+            }
+        }
+        const sfx = new PopSoundFX();
+
+        // ==========================================
+        // 2. GAME STATE & CONSTANTS
+        // ==========================================
+        const WIN_SCORE = 7;
+        const PADDLE_HEIGHT = 0.22;
+        const PADDLE_WIDTH = 0.022;
+        const BALL_RADIUS = 0.022;
+
         const state = {
             mode: 'lobby', // 'lobby' | 'waiting' | 'playing' | 'gameover'
             networkMode: 'local', // 'local' | 'p2p'
@@ -469,6 +525,7 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
             peer: null,
             peerConn: null,
             p2pInterval: null,
+            joinTimeout: null,
             p1Y: 0.5,
             p2Y: 0.5,
             ballX: 0.5,
@@ -484,11 +541,29 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
             particles: [],
             sparkles: []
         };
-// ... existing code ... -->
+
+        // ==========================================
+        // 3. DOM REFERENCES & UI HELPERS
+        // ==========================================
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const canvasWrapper = document.getElementById('canvas-wrapper');
+
+        const overlayLobby = document.getElementById('overlay-lobby');
+        const overlayWaiting = document.getElementById('overlay-waiting');
+        const overlayGameover = document.getElementById('overlay-gameover');
+        const btnLeaveMatch = document.getElementById('btn-leave-match');
+
+        const statusDot = document.getElementById('status-dot');
+        const statusText = document.getElementById('status-text');
+        const scoreP1El = document.getElementById('score-p1');
+        const scoreP2El = document.getElementById('score-p2');
+        const rallyBadge = document.getElementById('rally-badge');
         const p1LabelEl = document.getElementById('p1-label');
         const p2LabelEl = document.getElementById('p2-label');
 
         const waitingCodeDisplay = document.getElementById('waiting-code-display');
+        const waitingListenerText = document.getElementById('waiting-listener-text');
         const lobbyError = document.getElementById('lobby-error');
 
         const p2pHostCodeEl = document.getElementById('p2p-host-code');
@@ -497,7 +572,43 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
         const toastBanner = document.getElementById('toast-banner');
 
         function showToast(msg) {
-// ... existing code ... -->
+            toastBanner.textContent = msg;
+            toastBanner.classList.remove('opacity-0');
+            clearTimeout(toastBanner._timer);
+            toastBanner._timer = setTimeout(() => {
+                toastBanner.classList.add('opacity-0');
+            }, 2400);
+        }
+
+        function showError(msg) {
+            lobbyError.textContent = "⚠️ " + msg;
+            lobbyError.classList.remove('hidden');
+        }
+
+        function hideError() {
+            lobbyError.classList.add('hidden');
+        }
+
+        // Generate a truly random 4-character VIP code (never repeats the same code on refresh)
+        function generateRoomCode(excludeCode = '') {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            do {
+                code = '';
+                const randArr = new Uint32Array(4);
+                if (window.crypto && window.crypto.getRandomValues) {
+                    window.crypto.getRandomValues(randArr);
+                } else {
+                    for (let i = 0; i < 4; i++) randArr[i] = Math.floor(Math.random() * 100000);
+                }
+                for (let i = 0; i < 4; i++) {
+                    code += chars[randArr[i] % chars.length];
+                }
+            } while (code === excludeCode);
+            return code;
+        }
+
+        // Immediately assign a fresh random code on page load
         p2pHostCodeEl.textContent = generateRoomCode();
 
         function setStatus(type, text) {
@@ -519,7 +630,59 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
         // ==========================================
         // 4. NETWORKING: SERVERLESS WEB P2P (WEBRTC)
         // ==========================================
-// ... existing code ... -->
+        const PEER_PREFIX = 'poppong-bestie-v3-';
+        const PEER_CONFIG = {
+            debug: 0,
+            config: {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    { urls: 'stun:stun2.l.google.com:19302' },
+                    { urls: 'stun:global.stun.twilio.com:3478' }
+                ]
+            }
+        };
+
+        function cleanupP2pConnection() {
+            if (state.p2pInterval) {
+                clearInterval(state.p2pInterval);
+                state.p2pInterval = null;
+            }
+            if (state.joinTimeout) {
+                clearTimeout(state.joinTimeout);
+                state.joinTimeout = null;
+            }
+            if (state.peerConn) {
+                try { state.peerConn.close(); } catch (e) {}
+                state.peerConn = null;
+            }
+            if (state.peer) {
+                try { state.peer.destroy(); } catch (e) {}
+                state.peer = null;
+            }
+        }
+
+        function resetMatchVariables() {
+            state.p1Y = 0.5;
+            state.p2Y = 0.5;
+            state.score1 = 0;
+            state.score2 = 0;
+            state.rally = 0;
+            state.winner = null;
+            resetBall(Math.random() > 0.5 ? 1 : -1);
+            updateHud();
+        }
+
+        function resetBall(dir = 1) {
+            state.ballX = 0.5;
+            state.ballY = 0.5;
+            const angle = (Math.random() * 0.6 - 0.3);
+            const speed = 0.54;
+            state.ballVX = Math.cos(angle) * speed * dir;
+            state.ballVY = Math.sin(angle) * speed;
+            state.rally = 0;
+        }
+
         function hostP2pGame() {
             sfx.init();
             hideError();
@@ -531,13 +694,82 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
             cleanupP2pConnection();
 
             const code = p2pHostCodeEl.textContent.trim().toUpperCase();
-// ... existing code ... -->
+            state.networkMode = 'p2p';
+            state.role = 'host';
+            state.roomCode = code;
+            resetMatchVariables();
+
+            waitingCodeDisplay.textContent = code;
+            waitingListenerText.textContent = "Registering room on WebRTC signaling server...";
+            p2pStatusBadge.textContent = "Connecting...";
+            setStatus('waiting', `Room ${code} • Starting...`);
+            switchScreen('waiting');
+
+            const peer = new Peer(PEER_PREFIX + code, PEER_CONFIG);
+            state.peer = peer;
+
+            peer.on('open', () => {
+                p2pStatusBadge.textContent = "Live Online ✨";
+                setStatus('waiting', `Room ${code} • Waiting...`);
+                waitingListenerText.textContent = "Ready! Listening for Device 2 handshake...";
+            });
+
+            peer.on('connection', (conn) => {
+                state.peerConn = conn;
+                p1LabelEl.textContent = "You (P1 Host)";
+                p2LabelEl.textContent = "Bestie (P2 Guest)";
+
+                const startSyncedMatch = () => {
+                    setStatus('connected', `Room ${code} • Connected 💖`);
+                    resetMatchVariables();
+                    switchScreen('playing');
+                    showToast("Bestie connected! Let's slay! 💅");
+
+                    if (state.p2pInterval) clearInterval(state.p2pInterval);
+                    state.p2pInterval = setInterval(() => {
+                        if (state.peerConn && state.peerConn.open) {
+                            state.peerConn.send({
+                                type: 'sync',
+                                status: state.mode,
+                                p1Y: state.p1Y,
+                                ballX: state.ballX,
+                                ballY: state.ballY,
+                                ballVX: state.ballVX,
+                                ballVY: state.ballVY,
+                                score1: state.score1,
+                                score2: state.score2,
+                                rally: state.rally,
+                                winner: state.winner
+                            });
+                        }
+                    }, 25); // 40Hz real-time sync
+                };
+
+                if (conn.open) {
+                    startSyncedMatch();
+                } else {
+                    conn.on('open', startSyncedMatch);
+                }
+
+                conn.on('data', (data) => {
+                    if (data && typeof data.p2Y === 'number') {
+                        state.p2Y = data.p2Y;
+                    }
+                });
+
+                conn.on('close', () => {
+                    showToast("Bestie disconnected from the match 💔");
+                    leaveToLobby();
+                });
+            });
+
             peer.on('error', (err) => {
                 if (err.type === 'unavailable-id') {
-                    p2pHostCodeEl.textContent = generateRoomCode();
-                    showError("That code was just taken—generated a fresh VIP code for you! Tap Host 💖 again.");
+                    const fresh = generateRoomCode(code);
+                    p2pHostCodeEl.textContent = fresh;
+                    showError(`Code ${code} was busy—switched to ${fresh}! Tap Host 💖 again.`);
                 } else {
-                    showError(`Web connection notice (${err.type}). Tap Host 💖 to try again!`);
+                    showError(`Signaling notice (${err.type}). Check internet & tap Host 💖 again!`);
                 }
                 leaveToLobby();
             });
@@ -561,7 +793,91 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
             cleanupP2pConnection();
 
             state.networkMode = 'p2p';
-// ... existing code ... -->
+            state.role = 'guest';
+            state.roomCode = code;
+            resetMatchVariables();
+
+            setStatus('waiting', `Joining ${code}...`);
+            p2pStatusBadge.textContent = "Dialing Host...";
+
+            const peer = new Peer(undefined, PEER_CONFIG);
+            state.peer = peer;
+
+            // Timeout guard if host code doesn't exist or firewall blocks WebRTC
+            state.joinTimeout = setTimeout(() => {
+                if (state.mode !== 'playing') {
+                    showError(`Could not reach room "${code}". Make sure Device 1 clicked Host 💖 first!`);
+                    leaveToLobby();
+                }
+            }, 9000);
+
+            peer.on('open', () => {
+                const conn = peer.connect(PEER_PREFIX + code, { reliable: false });
+                state.peerConn = conn;
+
+                conn.on('open', () => {
+                    clearTimeout(state.joinTimeout);
+                    p1LabelEl.textContent = "Bestie (P1 Host)";
+                    p2LabelEl.textContent = "You (P2 Guest)";
+                    p2pStatusBadge.textContent = "Connected 💖";
+                    setStatus('connected', `Room ${code} • Connected 💖`);
+                    switchScreen('playing');
+                    showToast(`Joined Room ${code}! 💖`);
+
+                    if (state.p2pInterval) clearInterval(state.p2pInterval);
+                    state.p2pInterval = setInterval(() => {
+                        if (state.peerConn && state.peerConn.open) {
+                            state.peerConn.send({
+                                type: 'input',
+                                p2Y: state.p2Y
+                            });
+                        }
+                    }, 25); // 40Hz paddle stream
+                });
+
+                conn.on('data', (data) => {
+                    if (!data) return;
+                    if (typeof data.p1Y === 'number') state.p1Y = data.p1Y;
+                    if (typeof data.ballX === 'number') state.ballX = data.ballX;
+                    if (typeof data.ballY === 'number') state.ballY = data.ballY;
+                    if (typeof data.ballVX === 'number') state.ballVX = data.ballVX;
+                    if (typeof data.ballVY === 'number') state.ballVY = data.ballVY;
+                    if (typeof data.score1 === 'number') state.score1 = data.score1;
+                    if (typeof data.score2 === 'number') state.score2 = data.score2;
+                    if (typeof data.rally === 'number') state.rally = data.rally;
+
+                    if (data.status === 'playing' && state.mode === 'gameover') {
+                        switchScreen('playing');
+                    } else if (data.status === 'gameover' && state.mode !== 'gameover') {
+                        state.winner = data.winner;
+                        showGameOver(data.winner === 2);
+                    }
+                    updateHud();
+                });
+
+                conn.on('close', () => {
+                    showToast("Host ended the session 💔");
+                    leaveToLobby();
+                });
+
+                conn.on('error', () => {
+                    clearTimeout(state.joinTimeout);
+                    showError(`Connection to ${code} failed. Check the code and try again!`);
+                    leaveToLobby();
+                });
+            });
+
+            peer.on('error', (err) => {
+                clearTimeout(state.joinTimeout);
+                if (err.type === 'peer-unavailable') {
+                    showError(`Room "${code}" not found! Make sure Device 1 is on the Waiting screen.`);
+                } else {
+                    showError(`Connection notice (${err.type}). Try joining again!`);
+                }
+                leaveToLobby();
+            });
+        }
+
         // ==========================================
         // 5. LOCAL PRACTICE / SINGLE-SCREEN 2P MODE
         // ==========================================
@@ -574,6 +890,7 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
             resetMatchVariables();
             p1LabelEl.textContent = "You (W/S or Touch)";
             p2LabelEl.textContent = "Bestie Bot / ↑↓";
+            p2pStatusBadge.textContent = "WebRTC Ready ✨";
             setStatus('connected', 'Solo / Local 2P 🌸');
             switchScreen('playing');
         }
@@ -584,10 +901,186 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
             state.role = 'local';
             p1LabelEl.textContent = "Strawberry (Host)";
             p2LabelEl.textContent = "Lavender (Guest)";
+            p2pStatusBadge.textContent = "WebRTC Ready ✨";
             setStatus('connected', 'Website Ready ✨');
             switchScreen('lobby');
         }
-// ... existing code ... -->
+
+        // ==========================================
+        // 6. PHYSICS, RENDERING & PARTICLES
+        // ==========================================
+        function updateHud() {
+            scoreP1El.textContent = state.score1;
+            scoreP2El.textContent = state.score2;
+            if (state.rally >= 8) {
+                rallyBadge.textContent = `🔥 ${state.rally}x UNSTOPPABLE!`;
+            } else if (state.rally >= 4) {
+                rallyBadge.textContent = `✨ ${state.rally}x SLAY RALLY!`;
+            } else if (state.rally > 0) {
+                rallyBadge.textContent = `💖 ${state.rally}x Rally`;
+            } else {
+                rallyBadge.textContent = 'First to 7 Wins 👑';
+            }
+        }
+
+        function showGameOver(didLocalWin) {
+            sfx.playWin();
+            const titleEl = document.getElementById('winner-title');
+            const subEl = document.getElementById('winner-subtitle');
+            const playAgainBtn = document.getElementById('btn-play-again');
+
+            if (state.networkMode === 'local') {
+                titleEl.textContent = state.winner === 1 ? "Total Icon! 👑" : "Bestie Won! 💕";
+                subEl.textContent = `Final Score: ${state.score1} – ${state.score2}`;
+                playAgainBtn.classList.remove('hidden');
+            } else {
+                titleEl.textContent = didLocalWin ? "You Slayed! 👑" : "Bestie Won! 💕";
+                subEl.textContent = `Match Score: ${state.score1} – ${state.score2}`;
+                playAgainBtn.classList.toggle('hidden', state.role !== 'host');
+            }
+            switchScreen('gameover');
+        }
+
+        function spawnHeartBurst(x, y, count = 12) {
+            const colors = ['#ff4fa3', '#c084fc', '#ff85c0', '#f472b6', '#ffffff'];
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 40 + Math.random() * 140;
+                state.particles.push({
+                    x,
+                    y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    size: 6 + Math.random() * 6,
+                    alpha: 1,
+                    color: colors[i % colors.length]
+                });
+            }
+        }
+
+        // Ambient floating background sparkles
+        for (let i = 0; i < 18; i++) {
+            state.sparkles.push({
+                x: Math.random(),
+                y: Math.random(),
+                r: 2 + Math.random() * 4,
+                speed: 0.02 + Math.random() * 0.04,
+                phase: Math.random() * Math.PI * 2
+            });
+        }
+
+        function resizeCanvas() {
+            const rect = canvasWrapper.getBoundingClientRect();
+            canvas.width = Math.max(300, Math.floor(rect.width));
+            canvas.height = Math.max(200, Math.floor(rect.height));
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function clampPaddle(val) {
+            const half = PADDLE_HEIGHT / 2;
+            return Math.max(half, Math.min(1 - half, val));
+        }
+
+        function updateGame(dt) {
+            // Update ambient sparkles
+            state.sparkles.forEach((s) => {
+                s.y -= s.speed * dt;
+                if (s.y < -0.05) s.y = 1.05;
+            });
+
+            // Update heart particles
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const p = state.particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.alpha -= 1.6 * dt;
+                if (p.alpha <= 0) state.particles.splice(i, 1);
+            }
+
+            if (state.mode !== 'playing') return;
+
+            const paddleSpeed = 0.95;
+            let moveDir = state.touchDir;
+            if (state.keys.up || state.keys.w) moveDir = -1;
+            if (state.keys.down || state.keys.s) moveDir = 1;
+
+            if (state.role === 'host') {
+                if (moveDir !== 0) state.p1Y = clampPaddle(state.p1Y + moveDir * paddleSpeed * dt);
+            } else if (state.role === 'guest') {
+                if (moveDir !== 0) state.p2Y = clampPaddle(state.p2Y + moveDir * paddleSpeed * dt);
+            } else {
+                // Local mode: P1 uses W/S or touch, P2 uses Up/Down or smart Bestie AI
+                let p1Dir = state.touchDir;
+                if (state.keys.w) p1Dir = -1;
+                if (state.keys.s) p1Dir = 1;
+                if (p1Dir !== 0) state.p1Y = clampPaddle(state.p1Y + p1Dir * paddleSpeed * dt);
+
+                if (state.keys.up || state.keys.down) {
+                    const p2Dir = state.keys.up ? -1 : 1;
+                    state.p2Y = clampPaddle(state.p2Y + p2Dir * paddleSpeed * dt);
+                } else {
+                    const diff = state.ballY - state.p2Y;
+                    if (Math.abs(diff) > 0.02) {
+                        state.p2Y = clampPaddle(state.p2Y + Math.sign(diff) * 0.68 * dt);
+                    }
+                }
+            }
+
+            // Authoritative Ball Physics (Host or Local)
+            if (state.role === 'host' || state.role === 'local') {
+                state.ballX += state.ballVX * dt;
+                state.ballY += state.ballVY * dt;
+
+                // Top / Bottom Wall Bounce
+                if (state.ballY - BALL_RADIUS < 0) {
+                    state.ballY = BALL_RADIUS;
+                    state.ballVY = Math.abs(state.ballVY);
+                    sfx.playWall();
+                } else if (state.ballY + BALL_RADIUS > 1) {
+                    state.ballY = 1 - BALL_RADIUS;
+                    state.ballVY = -Math.abs(state.ballVY);
+                    sfx.playWall();
+                }
+
+                // Left Paddle (P1) Collision
+                const p1X = 0.045;
+                if (
+                    state.ballVX < 0 &&
+                    state.ballX - BALL_RADIUS <= p1X + PADDLE_WIDTH / 2 &&
+                    state.ballX + BALL_RADIUS >= p1X - PADDLE_WIDTH / 2 &&
+                    Math.abs(state.ballY - state.p1Y) <= PADDLE_HEIGHT / 2 + BALL_RADIUS
+                ) {
+                    const offset = (state.ballY - state.p1Y) / (PADDLE_HEIGHT / 2);
+                    const speed = Math.min(1.25, Math.hypot(state.ballVX, state.ballVY) * 1.05);
+                    const bounceAngle = offset * (Math.PI / 3.2);
+                    state.ballVX = Math.cos(bounceAngle) * speed;
+                    state.ballVY = Math.sin(bounceAngle) * speed;
+                    state.ballX = p1X + PADDLE_WIDTH / 2 + BALL_RADIUS;
+                    state.rally += 1;
+                    sfx.playHit(state.rally);
+                    spawnHeartBurst(state.ballX * canvas.width, state.ballY * canvas.height, 10);
+                }
+
+                // Right Paddle (P2) Collision
+                const p2X = 0.955;
+                if (
+                    state.ballVX > 0 &&
+                    state.ballX + BALL_RADIUS >= p2X - PADDLE_WIDTH / 2 &&
+                    state.ballX - BALL_RADIUS <= p2X + PADDLE_WIDTH / 2 &&
+                    Math.abs(state.ballY - state.p2Y) <= PADDLE_HEIGHT / 2 + BALL_RADIUS
+                ) {
+                    const offset = (state.ballY - state.p2Y) / (PADDLE_HEIGHT / 2);
+                    const speed = Math.min(1.25, Math.hypot(state.ballVX, state.ballVY) * 1.05);
+                    const bounceAngle = offset * (Math.PI / 3.2);
+                    state.ballVX = -Math.cos(bounceAngle) * speed;
+                    state.ballVY = Math.sin(bounceAngle) * speed;
+                    state.ballX = p2X - PADDLE_WIDTH / 2 - BALL_RADIUS;
+                    state.rally += 1;
+                    sfx.playHit(state.rally);
+                    spawnHeartBurst(state.ballX * canvas.width, state.ballY * canvas.height, 10);
+                }
+
                 // Goal Check
                 if (state.ballX < -0.02) {
                     state.score2 += 1;
@@ -614,10 +1107,175 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
 
             updateHud();
         }
-// ... existing code ... -->
+
+        function drawHeart(cx, cy, size, color) {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(0, size * 0.3);
+            ctx.bezierCurveTo(-size * 0.5, -size * 0.3, -size, size * 0.1, 0, size);
+            ctx.bezierCurveTo(size, size * 0.1, size * 0.5, -size * 0.3, 0, size * 0.3);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function renderGame() {
+            const w = canvas.width;
+            const h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            // Ambient sparkles
+            state.sparkles.forEach((s) => {
+                ctx.fillStyle = 'rgba(255, 79, 163, 0.22)';
+                ctx.beginPath();
+                ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // Center dashed net & heart crest
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255, 112, 184, 0.35)';
+            ctx.lineWidth = 4;
+            ctx.setLineDash([12, 12]);
+            ctx.beginPath();
+            ctx.moveTo(w / 2, 16);
+            ctx.lineTo(w / 2, h - 16);
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.beginPath();
+            ctx.arc(w / 2, h / 2, Math.min(w, h) * 0.12, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(192, 132, 252, 0.28)';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            // Paddles
+            const pw = Math.max(12, w * PADDLE_WIDTH);
+            const ph = h * PADDLE_HEIGHT;
+
+            // Player 1 Paddle (Hot Pink)
+            const p1X = w * 0.045 - pw / 2;
+            const p1Y = state.p1Y * h - ph / 2;
+            ctx.fillStyle = '#ff3b9a';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.roundRect(p1X, p1Y, pw, ph, pw / 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Player 2 Paddle (Lavender Purple)
+            const p2X = w * 0.955 - pw / 2;
+            const p2Y = state.p2Y * h - ph / 2;
+            ctx.fillStyle = '#9333ea';
+            ctx.beginPath();
+            ctx.roundRect(p2X, p2Y, pw, ph, pw / 2);
+            ctx.fill();
+            ctx.stroke();
+
+            // Glowing Star/Heart Ball
+            const bx = state.ballX * w;
+            const by = state.ballY * h;
+            const br = Math.max(9, Math.min(w, h) * BALL_RADIUS);
+
+            ctx.save();
+            ctx.shadowColor = '#ff4fa3';
+            ctx.shadowBlur = 16;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(bx, by, br, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = '#ff4fa3';
+            ctx.beginPath();
+            ctx.arc(bx, by, br * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
+            // Heart burst particles
+            state.particles.forEach((p) => {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, p.alpha);
+                drawHeart(p.x, p.y, p.size, p.color);
+                ctx.restore();
+            });
+        }
+
+        let lastTime = performance.now();
+        function gameLoop(now) {
+            const dt = Math.min(0.05, (now - lastTime) / 1000);
+            lastTime = now;
+            updateGame(dt);
+            renderGame();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ==========================================
+        // 7. INPUT LISTENERS (MOUSE, TOUCH, KEYBOARD)
+        // ==========================================
+        function setPointerPaddleY(clientY) {
+            if (state.mode !== 'playing') return;
+            const rect = canvas.getBoundingClientRect();
+            const normY = clampPaddle((clientY - rect.top) / rect.height);
+            if (state.role === 'guest') {
+                state.p2Y = normY;
+            } else {
+                state.p1Y = normY;
+            }
+        }
+
+        canvas.addEventListener('mousemove', (e) => {
+            setPointerPaddleY(e.clientY);
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length > 0) setPointerPaddleY(e.touches[0].clientY);
+        }, { passive: true });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0) setPointerPaddleY(e.touches[0].clientY);
+        }, { passive: true });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowUp') state.keys.up = true;
+            if (e.key === 'ArrowDown') state.keys.down = true;
+            if (e.key === 'w' || e.key === 'W') state.keys.w = true;
+            if (e.key === 's' || e.key === 'S') state.keys.s = true;
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'ArrowUp') state.keys.up = false;
+            if (e.key === 'ArrowDown') state.keys.down = false;
+            if (e.key === 'w' || e.key === 'W') state.keys.w = false;
+            if (e.key === 's' || e.key === 'S') state.keys.s = false;
+        });
+
+        // Mobile On-Screen Thumb Buttons
+        const btnTouchUp = document.getElementById('btn-touch-up');
+        const btnTouchDown = document.getElementById('btn-touch-down');
+
+        const bindHold = (el, dir) => {
+            el.addEventListener('pointerdown', (e) => {
+                e.preventDefault();
+                state.touchDir = dir;
+            });
+            ['pointerup', 'pointerleave', 'pointercancel'].forEach((evt) => {
+                el.addEventListener(evt, () => {
+                    if (state.touchDir === dir) state.touchDir = 0;
+                });
+            });
+        };
+        bindHold(btnTouchUp, -1);
+        bindHold(btnTouchDown, 1);
+
+        // Lobby & Navigation Button Bindings
         document.getElementById('btn-p2p-reroll').addEventListener('click', () => {
             sfx.init();
-            p2pHostCodeEl.textContent = generateRoomCode();
+            const current = p2pHostCodeEl.textContent.trim();
+            const nextCode = generateRoomCode(current);
+            p2pHostCodeEl.textContent = nextCode;
+            showToast(`New VIP Code: ${nextCode} 🎲`);
         });
         document.getElementById('btn-p2p-host').addEventListener('click', hostP2pGame);
         document.getElementById('btn-p2p-join').addEventListener('click', () => joinP2pGame());
@@ -626,7 +1284,22 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
         });
 
         document.getElementById('btn-local-mode').addEventListener('click', startLocalPractice);
-// ... existing code ... -->
+        document.getElementById('btn-leave-match').addEventListener('click', leaveToLobby);
+        document.getElementById('btn-cancel-wait').addEventListener('click', leaveToLobby);
+        document.getElementById('btn-gameover-lobby').addEventListener('click', leaveToLobby);
+
+        document.getElementById('btn-copy-invite').addEventListener('click', () => {
+            const url = new URL(window.location.href);
+            url.searchParams.set('room', state.roomCode);
+            const tempInput = document.createElement('input');
+            tempInput.value = url.toString();
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            showToast(`Copied invite link for ${state.roomCode}! 🔗`);
+        });
+
         document.getElementById('btn-play-again').addEventListener('click', () => {
             sfx.init();
             resetMatchVariables();
@@ -634,7 +1307,9 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
 
             if (state.networkMode === 'p2p' && state.role === 'host' && state.peerConn && state.peerConn.open) {
                 state.peerConn.send({
+                    type: 'sync',
                     status: 'playing',
+                    p1Y: state.p1Y,
                     ballX: state.ballX,
                     ballY: state.ballY,
                     ballVX: state.ballVX,
@@ -648,7 +1323,24 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
         });
 
         // Sound Toggle
-// ... existing code ... -->
+        document.getElementById('btn-sound').addEventListener('click', () => {
+            sfx.enabled = !sfx.enabled;
+            document.getElementById('sound-icon').textContent = sfx.enabled ? '🔊' : '🔇';
+            if (sfx.enabled) sfx.playHit(2);
+        });
+
+        // README Modal Controls
+        const modalReadme = document.getElementById('modal-readme');
+        document.getElementById('btn-readme').addEventListener('click', () => modalReadme.classList.remove('hidden'));
+        document.getElementById('btn-close-readme').addEventListener('click', () => modalReadme.classList.add('hidden'));
+        document.getElementById('btn-copy-readme').addEventListener('click', () => {
+            const readmeBox = document.getElementById('readme-text');
+            readmeBox.select();
+            document.execCommand('copy');
+            document.getElementById('copy-feedback').classList.remove('hidden');
+            showToast('README.md copied! 📋');
+        });
+
         // Check URL query param (?room=CODE) for instant 2nd-device invite join
         const urlParams = new URLSearchParams(window.location.search);
         const inviteRoom = urlParams.get('room');
@@ -659,4 +1351,12 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
                 joinP2pGame(cleanCode);
             }, 600);
         }
-// ... existing code ... -->
+
+        // Start main animation loop on load
+        window.onload = function () {
+            resizeCanvas();
+            requestAnimationFrame(gameLoop);
+        };
+    </script>
+</body>
+</html>
