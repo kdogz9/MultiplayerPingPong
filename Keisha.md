@@ -12,3 +12,7 @@ Two devices pair over the network using a 4-letter VIP Room Code (`?room=CODE`).
 1. Open `index.html` (or the hosted GitHub Pages URL) on **Device 1 (PC)** and click **Host** to generate a 4-letter room code.
 2. Open the same URL on **Device 2 (Phone or second PC)**, enter the room code, and click **Join**.
 3. Move paddles via touch drag, on-screen buttons, mouse, or `W/S` / `↑/↓` keys (first to 7 points wins).
+
+## Declarations 
+
+- Gemini was used to create the code 
