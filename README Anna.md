@@ -15,3 +15,6 @@ If it will not connect, try a phone hotspot.
 ## Contribution
 
 For this game I helped troubleshoot the multiplayer on both unreal and web the web version was the final game.
+
+## Declarations
+Claude AI and Gemini was used to troubleshoot and help write the code
