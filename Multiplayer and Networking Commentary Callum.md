@@ -10,7 +10,7 @@ The game uses WebRTC and PeerJS over 4 letter room codes to connect two browsers
 3. Move paddles via touch drag, on-screen buttons, mouse, or `W/S` / `↑/↓` keys (first to 7 points wins).
 
 ## Personal Contribution
-Before the game was created on HTML, I started making the first iteration of the project in Unity, this version was working until I hit a road block with implementing the multiplayer
+Before the game was created on HTML, I started making the first iteration of the project in Unity, this version was working until I hit a road block with implementing the multiplayer. Due to the time limit on the task, the best method to implement this into Unity is using cloud saves or IP addresses. The cloud saves were not working on this PC and I did not like the idea of having players share their IP addresses with each other so we moved onto looking into making the project with HTML and created a new repository to start again.
 
 ## Declarations 
 - Gemini was used to create the code 
